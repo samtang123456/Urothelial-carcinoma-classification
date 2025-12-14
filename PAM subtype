@@ -1,0 +1,82 @@
+#install.packages("NMF")
+library(NMF)
+library(limma)
+library(tidyverse)
+workDir="User/path"        #work path
+setwd(workDir
+data <- read.csv("symbol.txt",sep = "\t",row.names = 1)
+data <- log2(data+1)
+res = nmf(data, rank = 2:6, nrun = 5)
+pdf("consensusmap.pdf",height=20,width=20)
+consensusmap(res)
+dev.off()
+pdf("sandan.pdf",height=20,width=20)
+plot(res)
+dev.off()
+
+
+k=3
+res1 = nmf(data,k,method="brunet", nrun =10,seed=123456)
+group =predict(res1)%>%as.data.frame()
+colnames(group) <- "class"
+
+group$sample <- rownames(group)
+# data <- merge(data,group,by="sample")
+data_cli <- read.csv("time - TCGA.txt",sep = "\t")
+group$Id <- gsub("\\.","-",group$sample)
+TCGA <- merge(group,data_cli)
+library(survminer)
+library(survival)
+fit1 <- survfit(Surv(futime,fustat) ~ class, data = TCGA)
+
+ggsurvplot(fit1,data = TCGA,pval = TRUE)
+
+library(pamr)
+x <- data
+y <- group$class
+mydata <- list(x=as.matrix(x),y=y)
+mytrain <- pamr.train(mydata)
+new.scales <- pamr.adaptthresh(mytrain)
+mytrain2 <- pamr.train(mydata, threshold.scale=new.scales)
+myresults2 <- pamr.cv(mytrain2, mydata)
+
+centroids <- as.data.frame(mytrain2[["centroids"]])
+
+test_exp <- read.csv("Test.txt",sep = "\t",row.names = 1)
+# sample <- read.csv("Test-sample.txt")
+# colnames(test_exp) <- sample$ID
+test_cli <- read.csv("Test-time.txt",sep = "\t")
+
+colnames(test_cli)[1:3] <- c("id","OS_time","OS")
+test_cli$OS_time <- as.numeric(test_cli$OS_time)
+test_cli <- test_cli[!is.na(test_cli$OS_time),]
+
+test_exp <- test_exp[rownames(test_exp)%in%rownames(centroids),]
+test_exp <- test_exp[,colnames(test_exp) %in% test_cli$id]
+centroids <- centroids[rownames(test_exp),]
+
+# test_exp <-scale(test_exp) 
+for (i in c(1:ncol(test_exp))) {
+  test_exp[,i] <- as.numeric(test_exp[,i])
+  
+}
+
+cor_res<- cor(test_exp,centroids,method = "pearson")
+
+colnames(cor_res) <- c("class_1","class_2","class_3")
+cor_res <- as.data.frame(cor_res)
+
+cor_res <- cor_res[cor_res$class_1>0|cor_res$class_2>0|cor_res$class_3>0,]
+cor_res$class <- ifelse(cor_res$class_1>cor_res$class_2 & cor_res$class_1>cor_res$class_3,1,
+                        ifelse(cor_res$class_2>cor_res$class_1 & cor_res$class_2>cor_res$class_3,2,3))
+write.table(cor_res,file="cluster-Test-3.txt",sep="\t")
+cor_res$id <- rownames(cor_res)
+res <- merge(cor_res,test_cli)
+
+res$OS <- as.numeric(res$OS)
+# res <- res[res$class!=1,]
+
+fit1 <- survfit(Surv(OS_time,OS) ~ class, data = res)
+
+ggsurvplot(fit1,data = res,pval = TRUE)
+#write.table(res,file="cluster.txt",sep="\t")
